@@ -1,0 +1,107 @@
+import requests
+import json
+import os
+from datetime import datetime, timedelta
+
+class NEO:
+    """Near-Earth Object representation."""
+    def __init__(self, neo_id, name, diameter_min_m, diameter_max_m, hazardous, approach_date, rel_velocity_kms, miss_distance_km, orbiting_body):
+        self.neo_id = neo_id
+        self.name = name
+        self.diameter_min_m = diameter_min_m
+        self.diameter_max_m = diameter_max_m
+        self.hazardous = hazardous
+        self.approach_date = approach_date
+        self.rel_velocity_kms = rel_velocity_kms
+        self.miss_distance_km = miss_distance_km
+        self.orbiting_body = orbiting_body
+
+    def __repr__(self):
+        return (f"NEO({self.neo_id}, {self.name}, {self.diameter_min_m:.1f}-{self.diameter_max_m:.1f} m, "
+                f"Hazardous: {self.hazardous}, Date: {self.approach_date}, "
+                f"Velocity: {self.rel_velocity_kms} km/s, Miss: {self.miss_distance_km} km, "
+                f"Orbiting: {self.orbiting_body})")
+
+def fetch_neo_data(start_date, end_date, api_key):
+    
+    url = f"https://api.nasa.gov/neo/rest/v1/feed?start_date={start_date}&end_date={end_date}&api_key={api_key}"
+    response = requests.get(url)
+    response.raise_for_status()
+    return response.json()
+
+def parse_neo_objects(api_data):
+    neos = []
+    neo_dict = api_data.get("near_earth_objects", {})
+    for date, objects in neo_dict.items():
+        for obj in objects:
+            neo_id = obj.get("id")
+            name = obj.get("name")
+            diam = obj.get("estimated_diameter", {}).get("meters", {})
+            diameter_min_m = diam.get("estimated_diameter_min", 0)
+            diameter_max_m = diam.get("estimated_diameter_max", 0)
+            hazardous = obj.get("is_potentially_hazardous_asteroid", False)
+            for approach in obj.get("close_approach_data", []):
+                approach_date = approach.get("close_approach_date")
+                rel_velocity_kms = float(approach.get("relative_velocity", {}).get("kilometers_per_second", 0))
+                miss_distance_km = float(approach.get("miss_distance", {}).get("kilometers", 0))
+                orbiting_body = approach.get("orbiting_body")
+                neos.append(
+                    NEO(
+                        neo_id, name, diameter_min_m, diameter_max_m, hazardous,
+                        approach_date, rel_velocity_kms, miss_distance_km, orbiting_body
+                    )
+                )
+    return neos
+
+def save_neos_to_file(neos, filepath):
+    # Save as JSON for later use
+    data = [neo.__dict__ for neo in neos]
+    with open(filepath, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+
+def fetch_neo_data_range(start_date, end_date, api_key):
+    """
+    Fetches NEO data from NASA API in 7-day chunks and merges results.
+    """
+    all_data = {"near_earth_objects": {}}
+    start = datetime.strptime(start_date, "%Y-%m-%d")
+    end = datetime.strptime(end_date, "%Y-%m-%d")
+    delta = timedelta(days=7)
+    current = start
+
+    while current <= end:
+        chunk_start = current
+        chunk_end = min(current + delta - timedelta(days=1), end)
+        url = f"https://api.nasa.gov/neo/rest/v1/feed?start_date={chunk_start.date()}&end_date={chunk_end.date()}&api_key={api_key}"
+        response = requests.get(url)
+        response.raise_for_status()
+        data = response.json()
+        # Merge NEOs by date
+        for date, objs in data.get("near_earth_objects", {}).items():
+            if date not in all_data["near_earth_objects"]:
+                all_data["near_earth_objects"][date] = []
+            all_data["near_earth_objects"][date].extend(objs)
+        current = chunk_end + timedelta(days=1)
+    return all_data
+
+if __name__ == "__main__":
+    # Parameters
+    start_date = "2025-10-03"
+    end_date = "2025-10-04"
+    api_key = "gDl4xdcQzy9QyF1MFNLXBSlqfw0MbafYogU5coVZ"
+
+    # Fetch and parse (now using the chunked function)
+    api_data = fetch_neo_data_range(start_date, end_date, api_key)
+    neos = parse_neo_objects(api_data)
+
+    # Print summary
+    print(f"Found {len(neos)} NEOs:")
+    for neo in neos:
+        print(neo)
+
+    # Save to file
+    save_dir = r"C:\pythonfiles\NASAHACKATON\2D_Solar_sys\Bodies"
+    os.makedirs(save_dir, exist_ok=True)
+    save_path = os.path.join(save_dir, f"neos_{start_date}_to_{end_date}.json")
+    save_neos_to_file(neos, save_path)
+    print(f"Saved NEOs to {save_path}")
